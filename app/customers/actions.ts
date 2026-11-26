@@ -206,7 +206,7 @@ export async function raiseRefundRequest(
     reason,
     status: "PENDING_MANAGER_APPROVAL" as const,
     requestedBy: {
-      userId: staff.id,
+      userId: String(staff.id),
       name: staff.name,
       email: staff.email,
       role: staff.role,

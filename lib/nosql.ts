@@ -11,7 +11,7 @@ export type RefundTicketDoc = {
   reason: string;
   status: string;
   requestedBy: {
-    userId: string;
+    userId: string | number;
     name: string;
     email: string;
     role: string;
@@ -63,7 +63,7 @@ export async function updateRefundRequestDocument(
   const conn = await pool.getConnection();
 
   try {
-    const result = await conn.execute<{ JSON_DOCUMENT?: Buffer | null }>(
+    const result = await conn.execute(
       `SELECT "JSON_DOCUMENT" FROM "ADMIN"."TICKETS" WHERE "ID" = :id`,
       { id: ticketId },
       { outFormat: oracledb.OUT_FORMAT_OBJECT }
