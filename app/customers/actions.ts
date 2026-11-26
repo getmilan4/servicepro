@@ -3,8 +3,11 @@
 import { requireUser } from "@/lib/auth";
 import { getPool } from "@/lib/db";
 import { saveRefundRequestDocument } from "@/lib/nosql";
-import { sendManagerRefundEmail } from "@/lib/mailer";
+import { sendManagerRefundEmail } from "@/lib/email";
 import { redirect } from "next/navigation";
+import crypto from "node:crypto";
+
+
 
 export type CustomerActionState = {
   success: boolean;
@@ -154,6 +157,10 @@ export async function checkRewardBalance(
 /**
  * 3. Raise Refund Request -> Store in NoSQL DB & Email Manager
  */
+
+
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 export async function raiseRefundRequest(
   _prevState: CustomerActionState,
   formData: FormData
@@ -162,31 +169,37 @@ export async function raiseRefundRequest(
 
   const customerIdentifier = String(formData.get("identifier") ?? "").trim();
   const transactionReference = String(formData.get("transactionId") ?? "").trim();
-  const pointsOrAmount = Number(formData.get("amount"));
+  const rawAmount = String(formData.get("amount") ?? "").trim();
   const reason = String(formData.get("reason") ?? "").trim();
-  const managerEmail =
-    String(formData.get("managerEmail") ?? "").trim().toLowerCase() ||
-    process.env.REFUND_MANAGER_EMAIL ||
-    "";
+  const managerEmail = (
+    String(formData.get("managerEmail") ?? "").trim() ||
+    process.env.REFUND_MANAGER_EMAIL?.trim() ||
+    ""
+  ).toLowerCase();
+
+  const pointsOrAmount = rawAmount ? Number(rawAmount) : NaN;
 
   if (
     !customerIdentifier ||
     !transactionReference ||
     !reason ||
-    !managerEmail ||
+    !EMAIL_REGEX.test(managerEmail) ||
     !Number.isFinite(pointsOrAmount) ||
     pointsOrAmount <= 0
   ) {
     return {
       success: false,
-      message: "Please fill in all fields, including a valid manager email and refund amount.",
+      message:
+        "Please fill in all fields with a valid manager email and positive refund amount.",
     };
   }
 
-  const ticketId = `RFD-${Date.now().toString(36).toUpperCase()}`;
+  const suffix = crypto.randomBytes(3).toString("hex").toUpperCase();
+  const ticketId = `RFD-${Date.now().toString(36).toUpperCase()}-${suffix}`;
 
   const ticketDoc = {
     ticketId,
+    ticket_number: ticketId,
     customerIdentifier,
     transactionReference,
     pointsOrAmount,
@@ -203,23 +216,29 @@ export async function raiseRefundRequest(
     createdAt: new Date().toISOString(),
   };
 
+  // 1. Raise/save the ticket first—this is the primary operation
   try {
-    // 1. Send email notification to the manager
-    await sendManagerRefundEmail(ticketDoc);
-    ticketDoc.emailSent = true;
-
-    // 2. Store the refund request document in NoSQL (Oracle SODA)
     await saveRefundRequestDocument(ticketDoc);
-
-    return {
-      success: true,
-      message: `Refund request ${ticketId} saved and emailed to ${managerEmail}.`,
-    };
   } catch (error) {
-    console.error("RAISE REFUND REQUEST ERROR:", error);
+    console.error("SAVE REFUND REQUEST ERROR:", error);
     return {
       success: false,
-      message: "Unable to process refund request. Check SMTP or database configuration.",
+      message: "Unable to raise refund ticket. Please try again.",
+    };
+  }
+
+  // 2. Attempt email notification independently; do not fail ticket creation if this errors
+  try {
+    await sendManagerRefundEmail(ticketDoc);
+    return {
+      success: true,
+      message: `Refund ticket ${ticketId} raised and sent to ${managerEmail}.`,
+    };
+  } catch (error) {
+    console.error("SEND REFUND EMAIL ERROR:", error);
+    return {
+      success: true,
+      message: `Refund ticket ${ticketId} was raised, though email notification to ${managerEmail} could not be sent.`,
     };
   }
 }
