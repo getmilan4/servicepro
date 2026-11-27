@@ -66,7 +66,7 @@ export async function createWhimrewardCustomer(
         "Content-Type": "application/json",
         "x-api-key": apiSecret,
       },
-      body: JSON.stringify({ name, email }),
+      body: JSON.stringify({ name, email, phone }),
       cache: "no-store",
     });
 
